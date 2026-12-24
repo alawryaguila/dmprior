@@ -16,7 +16,7 @@ Diffusion models have recently emerged as powerful generative models in medical 
 ### Navigate to Repository
 
 ```bash
-cd /path/to/folder
+cd /path/to/repository/dmprior  # directory containing pyproject.toml
 ```
 ### Download prior weights
 
@@ -41,35 +41,47 @@ pip install torch==2.4.1+cu121 torchvision==0.19.1+cu121 --index-url https://dow
 
 ## Usage
 
+### Super-resolution with bias field correction
 
-After installing the package (`pip install -e .`), use the `dmprior` command:
+Choose exactly one alignment mode:
 
-**Super-resolution with bias field correction:**
 ```bash
-dmprior sr -i /path/to/LR/images -o /path/to/output -p /path/to/checkpoint.pt -s /path/to/synthseg
+dmprior sr --input scans/ --output results --prior checkpoint.pt --synthseg segmentations/
+dmprior sr --input scan.nii.gz --output results --prior checkpoint.pt --affine scan.npy
+dmprior sr --input scans/ --output results --prior checkpoint.pt --affine matrices/
+dmprior sr --input scan.nii.gz --output results --prior checkpoint.pt --register-intensity
+dmprior sr --input scan_in_mni.nii.gz --output results --prior checkpoint.pt --already-mni
 ```
 
-**Inpainting (lesion filling):**
-```bash
-dmprior inpaint -i /path/to/images -m /path/to/masks -o /path/to/output -p /path/to/checkpoint.pt -s /path/to/synthseg
+- `--synthseg` registers using landmarks from SynthSeg labels. FreeSurfer is needed only to generate missing segmentations.
+- `--register-intensity` registers each scan once before reconstruction using a rigid then affine intensity fit to the MNI305 T1 atlas.
+- `--already-mni` skips registration. Use it only when the header already maps the scan into MNI305 RAS mm.
+
+The three alternatives to `--synthseg` need neither SynthSeg nor FreeSurfer and also accept a single `.nii` or `.nii.gz` scan. Directory inputs are searched recursively for `.nii.gz` files; reconstructions are saved directly in `--output`.
+
+#### `.npy` affine format
+
+`--affine` takes a finite, invertible real 4×4 matrix with last row `[0, 0, 0, 1]`. It maps **prior atlas voxels → original scan voxels**, using zero-based homogeneous column coordinates (`v_scan = M @ v_atlas`). The prior's `176³` grid at 1 mm maps voxels to MNI305 RAS mm with:
+
+```text
+A_atlas = [[-1,  0,  0,   79],
+           [ 0,  0,  1, -104],
+           [ 0, -1,  0,   79],
+           [ 0,  0,  0,    1]]
 ```
 
-**Refinement (denoising with SynthSR guidance):**
+If `T` maps scan RAS mm to MNI305 RAS mm and `A_scan` is the scan's voxel-to-RAS-mm header affine, save `M = inv(A_scan) @ inv(T) @ A_atlas`.
+
+For a directory, append `.npy` to each scan's relative path, including its NIfTI extension: `scans/site1/scan.nii.gz` uses `matrices/site1/scan.nii.gz.npy`. Every scan needs a matrix, even with `--num_samples`.
+
+### Inpainting and refinement
+
 ```bash
-dmprior refine -i /path/to/original -r /path/to/synthsr -o /path/to/output -p /path/to/checkpoint.pt -s /path/to/synthseg
+dmprior inpaint --input images/ --mask masks/ --output results --prior checkpoint.pt --synthseg segmentations/
+dmprior refine --input images/ --synthsr synthsr/ --output results --prior checkpoint.pt --synthseg segmentations/
 ```
 
-**CLI options:**
-| Option | Description |
-|--------|-------------|
-| `-i, --input` | Path to input images directory |
-| `-o, --output` | Path to output directory |
-| `-p, --prior` | Path to pretrained model checkpoint (.pt) |
-| `-s, --synthseg` | Path to SynthSeg segmentations directory (runs SynthSeg if files missing) |
-| `-m, --mask` | Path to masks directory (inpainting only) |
-| `-r, --synthsr` | Path to SynthSR images (refinement only) |
-| `-n, --num_samples` | Limit number of samples to process (default: all) |
-| `--device` | Device to use (default: cuda) |
+For all options, run `dmprior <command> --help`.
 
 ---
 
@@ -113,11 +125,17 @@ dmprior/
 │   └── refinement.py            # Refinement model
 │
 ├── utils/                        # Utility functions
+│   ├── alignment.py             # SR alignment helpers
 │   ├── scheduler.py             # Noise schedulers
 │   ├── diffusion.py             # Diffusion utilities
 │   ├── helper.py                # General helpers (logging, EMA, etc.)
 │   ├── persistence.py           # Model saving/loading utilities
+│   ├── mni.py                   # Affine for the MNI reconstruction grid
 │   └── misc.py                  # Miscellaneous utilities
+│
+├── assets/
+│   ├── average305_t1_tal_lin.mnc.gz  # MNI305 T1 atlas
+│   └── MNI305.md                # Atlas copying notice
 │
 ├── priors/                       # Pretrained model checkpoints
 │   ├── multicontrast.pt         # Multi-contrast model

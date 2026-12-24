@@ -10,6 +10,8 @@ from collections import defaultdict
 import pandas as pd
 import logging
 import matplotlib.pyplot as plt
+from dmprior.utils.mni import MNI_ATLAS_AFFINE
+
 logging.getLogger("nibabel.global").setLevel(logging.ERROR)
 
 
@@ -18,7 +20,7 @@ logging.getLogger("nibabel.global").setLevel(logging.ERROR)
 # =============================================================================
 
 # MNI atlas parameters for affine computation
-_MNI_ATLAS_AFF = np.array([[-1, 0, 0, 79], [0, 0, 1, -104], [0, -1, 0, 79], [0, 0, 0, 1]])
+_MNI_ATLAS_AFF = np.array(MNI_ATLAS_AFFINE)
 _MNI_LABELS = np.array([2,4,5,7,8,10,11,12,13,14,15,16,17,18,26,28,41,43,44,46,47,49,50,51,52,53,54,58,60,
                         1001,1002,1003,1005,1006,1007,1008,1009,1010,1011,1012,1013,1014,1015,1016,1017,1018,1019,1020,1021,1022,1023,1024,1025,1026,1027,1028,1029,1030,1031,1032,1033,1034,1035,
                         2001,2002,2003,2005,2006,2007,2008,2009,2010,2011,2012,2013,2014,2015,2016,2017,2018,2019,2020,2021,2022,2023,2024,2025,2026,2027,2028,2029,2030,2031,2032,2033,2034,2035])
@@ -1668,9 +1670,7 @@ class BrainLRHR(Dataset):
         # Load LR image in original space
         img_lr, aff_lr = self._load_nib(lr_path)
 
-        # Compute MNI affine from SynthSeg
-        synthseg_path = get_synthseg_path(lr_path, self.synthseg_root)
-        mni_affine_lr = compute_affine_from_synthseg(synthseg_path, aff_lr)
+        mni_affine_lr = self._alignment_for_scan(lr_path, img_lr, aff_lr)
 
         # Extract filename
         lr_name = os.path.basename(lr_path).split('.nii')[0]
@@ -1684,6 +1684,10 @@ class BrainLRHR(Dataset):
             'aff_mni': mni_affine_lr,
             'affine': mni_affine_lr
         }
+
+    def _alignment_for_scan(self, path, image, affine):
+        synthseg_path = get_synthseg_path(path, self.synthseg_root)
+        return compute_affine_from_synthseg(synthseg_path, affine)
 
     def prepare_grid(self):
         """
@@ -1794,7 +1798,7 @@ class BrainClinical(BrainLRHR):
     Clinical brain dataset inheriting from BrainLRHR with simplified file pairing.
     """
 
-    def __init__(self, LR_root, HR_root, synthseg_root, training, resolution=176):
+    def __init__(self, LR_root, HR_root, synthseg_root, training, resolution=176, *, alignment=None):
         """
         Initialize the Clinical Brain dataset for LR-HR pairs with simple alignment.
 
@@ -1804,9 +1808,24 @@ class BrainClinical(BrainLRHR):
             synthseg_root (str): Directory path containing SynthSeg segmentations
             training (bool): Whether this dataset is used for training mode
             resolution (int): Target resolution for output images. Default is 176.
+            alignment: Optional callable (path, image, affine) returning an atlas-to-scan voxel map.
 
         """
+        self.alignment = alignment
         super().__init__(LR_root, HR_root, synthseg_root, training, resolution=resolution)
+
+    def get_filelist(self, file_path):
+        if self.alignment is not None and os.path.isfile(file_path):
+            scan = os.fspath(file_path)
+            if not scan.endswith(('.nii', '.nii.gz')):
+                raise ValueError(f"Expected a .nii or .nii.gz scan: {scan}")
+            return [scan]
+        return super().get_filelist(file_path)
+
+    def _alignment_for_scan(self, path, image, affine):
+        if self.alignment is not None:
+            return self.alignment(path, image, affine)
+        return super()._alignment_for_scan(path, image, affine)
 
     def process_files(self):
         """

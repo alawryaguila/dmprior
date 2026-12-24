@@ -6,7 +6,6 @@ build-backend = "setuptools.build_meta"
 name = "dmprior"
 version = "0.1.0"
 description = "Deep generative priors for 3D brain MRI inverse problems"
-readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "MIT"}
 authors = [
@@ -63,7 +62,7 @@ full = [
 # pip install git+https://github.com/balbasty/nitorch.git
 
 [project.scripts]
-dmprior = "cli:main"
+dmprior = "dmprior.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/yourusername/InverseBench"
@@ -71,14 +70,14 @@ Documentation = "https://github.com/yourusername/InverseBench#readme"
 Repository = "https://github.com/yourusername/InverseBench"
 
 [tool.setuptools]
-py-modules = ["cli", "inference"]
-
-[tool.setuptools.packages.find]
-where = ["."]
-include = ["models*", "training*", "inverse_problems*", "utils*", "configs*", "scripts_*"]
+# Install the namespace used by the CLI and retain the original package names.
+packages = ["dmprior", "dmprior.models", "dmprior.training", "dmprior.inverse_problems", "dmprior.utils",
+            "models", "training", "inverse_problems", "utils"]
+package-dir = {dmprior = "."}
 
 [tool.setuptools.package-data]
 "*" = ["*.yaml", "*.yml", "**/*.yaml", "priors/*.pt"]
+dmprior = ["assets/average305_t1_tal_lin.mnc.gz", "assets/MNI305.md"]
 
 [tool.black]
 line-length = 100
