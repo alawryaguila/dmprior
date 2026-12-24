@@ -2,6 +2,7 @@ import torch
 import numpy as np
 from typing import Dict
 from .base import BaseOperator
+from dmprior.utils.mni import MNI_ATLAS_AFFINE
 import gc
 import SimpleITK as sitk
 import torch.nn.functional as F
@@ -901,13 +902,7 @@ def init(data, sett=None):
         del data
 
         if sett['atlas'] == 'mni':
-            sett['atlas_aff'] = torch.tensor(
-                [[-1, 0, 0,   79],
-                [ 0, 0, 1, -104],
-                [ 0,-1, 0,   79],
-                [ 0, 0, 0,    1]],
-                dtype=torch.float64, device=sett['device']
-            )
+            sett['atlas_aff'] = torch.tensor(MNI_ATLAS_AFFINE, dtype=torch.float64, device=sett['device'])
         else:
             raise ValueError('Currently only "mni" atlas is supported.')    
         y, sett = _format_y(x, sett)

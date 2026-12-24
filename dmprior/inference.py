@@ -8,6 +8,7 @@ import warnings
 import logging
 import subprocess
 import shutil
+from itertools import islice
 from nitorch.spatial import affine_grid
 import nibabel as nib
 import numpy as np
@@ -212,29 +213,65 @@ def create_daps_algorithm(forward_op, net, task="sr"):
     return algo
 
 
-def run_sr(input_path, output_path, prior_path, synthseg_path, device="cuda", num_samples=None):
+def run_sr(input_path, output_path, prior_path, synthseg_path=None, device="cuda", num_samples=None, *,
+           affine_path=None, register=False, already_mni=False):
     """
     Run super-resolution with bias field correction.
 
     Args:
-        input_path: Path to LR input images
+        input_path: Path to an LR NIfTI or directory (SynthSeg requires a directory)
         output_path: Path to save reconstructions
         prior_path: Path to pretrained model checkpoint
         synthseg_path: Path to SynthSeg segmentations directory (runs SynthSeg if files missing)
         device: Computing device
         num_samples: Limit number of samples to process (None = all)
+        affine_path: Single .npy file or directory of atlas-to-scan voxel maps
+        register: Estimate alignment from the scan and bundled MNI305 atlas intensities
+        already_mni: Use the scan header's MNI world coordinates
     """
     from .training.dataset import BrainClinical
     from .inverse_problems.restore import RestoreBias
+    from .utils.alignment import IntensityRegistration, already_mni_affine, load_scan_affines, select_mode
+
+    mode = select_mode(synthseg_path, affine_path, register, already_mni)
+    alignment = None
+    if mode == "synthseg":
+        if not os.path.isdir(input_path):
+            raise ValueError("--synthseg requires a directory of .nii.gz inputs.")
+        print("Ensuring SynthSeg segmentations are available...")
+        ensure_synthseg_available(input_path, synthseg_path)
+    else:
+        if mode == "register":
+            registration = IntensityRegistration.from_mni305()
+
+        def alignment(path, image, affine):
+            if image.ndim != 3:
+                raise ValueError(f"{path}: SR requires a 3D NIfTI scan.")
+            if mode == "affine":
+                return matrices[path]
+            if mode == "already-mni":
+                return already_mni_affine(affine)
+            print(f"Registering {path} to the bundled MNI305 atlas...")
+            try:
+                return registration(image.numpy(), affine)
+            except (RuntimeError, ValueError) as error:
+                raise ValueError(f"Intensity registration failed for {path}: {error}") from error
+
+    print("Loading dataset...")
+    dataset = BrainClinical(
+        LR_root=input_path,
+        HR_root=input_path,
+        synthseg_root=synthseg_path,
+        training=False,
+        resolution=176,
+        alignment=alignment,
+    )
+    if mode == "affine":
+        matrices = load_scan_affines(input_path, dataset.LR_lists, affine_path)
 
     device = torch.device(device if torch.cuda.is_available() else "cpu")
     os.makedirs(output_path, exist_ok=True)
     torch.manual_seed(0)
-
-    # Ensure synthseg segmentations are available (runs SynthSeg if missing)
-    os.makedirs(synthseg_path, exist_ok=True)
-    print("Ensuring SynthSeg segmentations are available...")
-    ensure_synthseg_available(input_path, synthseg_path)
 
     print(f"Using device: {device}")
     print("Loading model...")
@@ -246,21 +283,11 @@ def run_sr(input_path, output_path, prior_path, synthseg_path, device="cuda", nu
     print("Creating DAPS algorithm...")
     algo = create_daps_algorithm(forward_op, net, task="sr")
 
-    print("Loading dataset...")
-    dataset = BrainClinical(
-        LR_root=input_path,
-        HR_root=input_path,
-        synthseg_root=synthseg_path,
-        training=False,
-        resolution=176,
-    )
     dataloader = DataLoader(dataset, batch_size=1, shuffle=False)
 
-    total = len(dataset) if num_samples is None else min(num_samples, len(dataset))
+    total = len(dataset) if num_samples is None else max(0, min(num_samples, len(dataset)))
     print(f"Processing {total} images...")
-    for i, data in enumerate(dataloader):
-        if num_samples is not None and i >= num_samples:
-            break
+    for i, data in enumerate(islice(dataloader, total)):
         if isinstance(data, dict):
             for key, val in data.items():
                 if isinstance(val, torch.Tensor):
